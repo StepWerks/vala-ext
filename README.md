@@ -84,7 +84,7 @@ without it.
 
 ### Prerequisites
 
-- **muon**, to run `meson.build`
+- **muon**, to set up the build from `meson.build`, and **ninja**, to run it
 - **A C compiler and make**, for Vala's configure and make
 - **GLib 2.48 or later**, with its headers, and **pkg-config**
 - **flex** and **bison**
@@ -97,7 +97,7 @@ without it.
 On macOS with Homebrew:
 
 ```sh
-brew install muon glib pkg-config flex bison vala gobject-introspection
+brew install muon ninja glib pkg-config flex bison vala gobject-introspection
 ```
 
 On Debian or Ubuntu:
