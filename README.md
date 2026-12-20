@@ -2,8 +2,8 @@
 
 vala-ext is a dialect of Vala: Vala with argument labels, partial classes and extension
 methods. A plain Vala program compiles with it unchanged. Its
-`valac` is Vala's, with the patches in `src/`, one per feature, made against Vala 0.56.19. Apply them
-in order: each builds on the ones before it.
+`valac` is Vala's, with the patches in `src/`, one per feature, applied in order: each builds on the ones before
+it.
 
 ## Language Additions
 
@@ -88,14 +88,15 @@ without it.
 - **A C compiler and make**, for Vala's configure and make
 - **GLib 2.48 or later**, with its headers, and **pkg-config**
 - **flex** and **bison**
-- **valac**: the patches change Vala's own `.vala` sources, so an installed Vala, preferably
-  0.56.x, has to compile the patched compiler
+- **valac**: the patches change Vala's own `.vala` sources, so an installed Vala, of a recent release, has to compile the patched compiler
 - **gobject-introspection**'s GIR files, which configure looks for
 - **curl**, **tar** with xz support, and **patch**. curl is only needed when no
   `-Dvala_source` is given.
 
-The build downloads Vala 0.56.19, the version the patches are made against,
-applies them and builds it with configure and make.
+The build downloads the newest stable Vala release from download.gnome.org, applies the
+patches and builds it with configure and make. For a particular release, give its version:
+`make install VALA_VERSION=0.56.19`. If a patch does not apply to a release, the build stops
+and says which.
 
 ### macOS
 
@@ -129,7 +130,8 @@ To check the install, run:
 valac --version
 ```
 
-It should print `Vala 0.56.19 (vala-ext)`. If it prints only `Vala 0.56.19`, the shell is finding another `valac` first: check `which valac`.
+It should print the Vala version followed by `(vala-ext)`, such as `Vala 0.56.19 (vala-ext)`. If
+it has no `(vala-ext)`, the shell is finding another `valac` first: check `which valac`.
 
 ## Tests
 
@@ -150,5 +152,6 @@ vala-language-server parses with libvala, so it understands vala-ext once it loa
 vala-ext's library. `tools/vala-language-server` is a wrapper that runs
 Homebrew's server with `~/.local/lib` first in `DYLD_LIBRARY_PATH`; copy it to
 `~/.local/bin` and point the editor at it. vala-ext's libvala has to be the
-same Vala version as Homebrew's (0.56.19 now): rebuild the patch after
-`brew upgrade vala`.
+same Vala version as Homebrew's: after `brew upgrade vala`, rebuild vala-ext with
+`make clean install VALA_VERSION=<version>`, using the version `brew list --versions vala`
+prints.

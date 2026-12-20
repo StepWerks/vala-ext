@@ -1,6 +1,6 @@
 # The tests compile with the valac built here, from its own tree, so they run before
 # `install`. Each program runs natively, against the system's GLib.
-tree = meson.project_build_root() / 'vala' / 'vala-' + meson.project_version()
+tree = meson.project_build_root() / 'vala' / 'src'
 built_valac = [tree / 'compiler' / 'valac', '--vapidir', tree / 'vapi']
 
 glib = [dependency('glib-2.0'), dependency('gobject-2.0')]
