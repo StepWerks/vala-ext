@@ -5,7 +5,7 @@
 # Vala 0.56 builds with autotools, so this unpacks it, patches it and runs configure and
 # make in the build directory. Give an unpacked Vala or its tarball with -Dvala_source=...;
 # without one, the tarball is downloaded from download.gnome.org.
-project('vala-ext', version: '0.56.19', license: 'LGPL-2.1-or-later')
+project('vala-ext', 'c', version: '0.56.19', license: 'LGPL-2.1-or-later')
 
 patches = files(
   'src/01-argument-labels.patch',
@@ -13,6 +13,7 @@ patches = files(
   'src/03-extension-methods.patch',
 )
 
+fs = import('fs')
 sh = find_program('sh')
 build_vala = files('tools/build-vala.sh')
 
@@ -34,6 +35,8 @@ vala_ext = custom_target('vala-ext',
 
 # make install, into the prefix configure was given.
 meson.add_install_script(sh, '-c', 'make -C "$1" install', 'sh', meson.current_build_dir() / 'vala' / 'vala-' + meson.project_version())
+
+subdir('tests')
 
 if build_machine.system() == 'darwin'
   install_data('tools/vala-language-server', install_dir: get_option('bindir'), install_mode: 'rwxr-xr-x')

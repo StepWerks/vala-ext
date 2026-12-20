@@ -131,14 +131,18 @@ sudo muon-meson -C build install
 
 ## Tests
 
-They are in WTK's `tests/vala-lang` (not in this repository), and run with the others (`muon -C build test`) when
-the `valac` found is vala-ext: WTK's `meson.build` first tries to compile a label, and
-leaves them and UIKit out with a warning if it cannot. `tests/uikit` also tests bindings that
-vala-ext wrote: it uses UIKit only through them.
+The tests are in `tests/`, and compile with the `valac` this repository builds, before it is
+installed:
 
-- `labels.vala`, `partial.vala` with `partial-part.vala`, and `extensions.vala` run on
-  each version of WTK, natively, and against the real GLib.
-- Each file in `errors/` must fail to compile, for the reason on its first line.
+```sh
+muon -C build test          # muon-meson on Debian and Ubuntu
+```
+
+- `labels.vala`, `partial.vala` with `partial-part.vala`, and `extensions.vala` are programs
+  that check the additions as they run, against the system's GLib.
+- Each file in `tests/errors/` must fail to compile, for the reason on its first line.
+
+`valac --version` prints `Vala 0.56.19 (vala-ext)`, to tell vala-ext apart from Vala.
 
 ## Language server
 
