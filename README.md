@@ -123,6 +123,14 @@ make install
 
 This builds as you and installs with `sudo`. `make` alone only builds.
 
+To check the install, run:
+
+```sh
+valac --version
+```
+
+It should print `Vala 0.56.19 (vala-ext)`. If it prints only `Vala 0.56.19`, the shell is finding another `valac` first: check `which valac`.
+
 ## Tests
 
 The tests are in `tests/`, and compile with the `valac` this repository builds, before it is
@@ -135,8 +143,6 @@ make test
 - `labels.vala`, `partial.vala` with `partial-part.vala`, and `extensions.vala` are programs
   that check the additions as they run, against the system's GLib.
 - Each file in `tests/errors/` must fail to compile, for the reason on its first line.
-
-`valac --version` prints `Vala 0.56.19 (vala-ext)`, to tell vala-ext apart from Vala.
 
 ## Language server
 
