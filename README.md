@@ -103,10 +103,10 @@ brew install muon glib pkg-config flex bison vala gobject-introspection
 On Debian or Ubuntu:
 
 ```sh
-sudo apt install muon-meson build-essential libglib2.0-dev pkg-config flex bison valac gobject-introspection xz-utils patch curl
+sudo apt install muon-meson ninja-build build-essential libglib2.0-dev pkg-config flex bison valac gobject-introspection xz-utils patch curl
 ```
 
-On Debian and Ubuntu the command is `muon-meson`, as in the build commands below.
+On Debian and Ubuntu the command is `muon-meson`; `ninja` runs the build, as in the commands below.
 
 ### Build and install
 
