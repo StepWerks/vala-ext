@@ -129,20 +129,6 @@ ninja -C build
 sudo muon-meson -C build install
 ```
 
-### By hand
-
-```sh
-cd vala-0.56.19
-for p in .../vala-ext/src/0*.patch; do patch -p1 < "$p"; done
-```
-
-On macOS with Homebrew, configure cannot find the GIR directory by itself:
-
-```sh
-GI_GIRDIR=/opt/homebrew/share/gir-1.0 ./configure --disable-valadoc --prefix=$HOME/.local && make && make install
-```
-
-
 ## Tests
 
 They are in WTK's `tests/vala-lang` (not in this repository), and run with the others (`muon -C build test`) when
