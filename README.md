@@ -103,8 +103,10 @@ brew install muon glib pkg-config flex bison vala gobject-introspection
 On Debian or Ubuntu:
 
 ```sh
-sudo apt install muon build-essential libglib2.0-dev pkg-config flex bison valac gobject-introspection xz-utils patch curl
+sudo apt install muon-meson build-essential libglib2.0-dev pkg-config flex bison valac gobject-introspection xz-utils patch curl
 ```
+
+On Debian and Ubuntu the command is `muon-meson`, as in the build commands below.
 
 ### Build and install
 
@@ -112,6 +114,14 @@ sudo apt install muon build-essential libglib2.0-dev pkg-config flex bison valac
 muon setup -Dprefix=$HOME/.local build
 ninja -C build
 muon -C build install
+```
+
+On Debian or Ubuntu:
+
+```sh
+muon-meson setup -Dprefix=$HOME/.local build
+ninja -C build
+muon-meson -C build install
 ```
 
 This downloads Vala 0.56.19 (or uses `-Dvala_source=` a tarball or unpacked tree), applies the patches and builds it with configure and make. By hand:

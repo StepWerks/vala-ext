@@ -1,9 +1,9 @@
 #!/bin/sh
-# build-vala.sh VERSION SOURCE WORKDIR PREFIX STAMP PATCH...
+# build-vala.sh VERSION source=[SOURCE] WORKDIR PREFIX STAMP PATCH...
 # Copies or unpacks Vala into WORKDIR, applies the patches in order, then configures and
 # builds it. Everything is redone from a clean tree, so a changed patch is never applied twice.
 set -e
-version=$1 source=$2 work=$3 prefix=$4 stamp=$5
+version=$1 source=${2#source=} work=$3 prefix=$4 stamp=$5
 shift 5
 tree="$work/vala-$version"
 rm -rf "$tree"

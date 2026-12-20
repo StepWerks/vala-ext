@@ -23,7 +23,7 @@ vala_ext = custom_target('vala-ext',
   command: [
     sh, build_vala,
     meson.project_version(),
-    get_option('vala_source'),
+    'source=' + get_option('vala_source'),
     meson.current_build_dir() / 'vala',
     get_option('prefix'),
     '@OUTPUT@',
