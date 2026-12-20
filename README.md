@@ -94,21 +94,18 @@ without it.
 - **curl**, **tar** with xz support, and **patch**. curl is only needed when no
   `-Dvala_source` is given.
 
-On macOS with Homebrew:
+The build downloads Vala 0.56.19, the version the patches are made against,
+applies them and builds it with configure and make.
+
+### macOS
+
+Install the prerequisites with Homebrew:
 
 ```sh
 brew install muon ninja glib pkg-config flex bison vala gobject-introspection
 ```
 
-On Debian or Ubuntu:
-
-```sh
-sudo apt install muon-meson ninja-build build-essential libglib2.0-dev pkg-config flex bison valac gobject-introspection xz-utils patch curl
-```
-
-On Debian and Ubuntu the command is `muon-meson`; `ninja` runs the build, as in the commands below.
-
-### Build and install
+Then build and install:
 
 ```sh
 muon setup build
@@ -116,7 +113,15 @@ ninja -C build
 sudo muon -C build install
 ```
 
-On Debian or Ubuntu:
+### Debian and Ubuntu
+
+Install the prerequisites:
+
+```sh
+sudo apt install muon-meson ninja-build build-essential libglib2.0-dev pkg-config flex bison valac gobject-introspection xz-utils patch curl
+```
+
+Then build and install. The muon command here is `muon-meson`:
 
 ```sh
 muon-meson setup build
@@ -124,7 +129,7 @@ ninja -C build
 sudo muon-meson -C build install
 ```
 
-This downloads Vala 0.56.19, the version the patches are made against, applies them and builds it with configure and make. By hand:
+### By hand
 
 ```sh
 cd vala-0.56.19
