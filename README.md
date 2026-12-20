@@ -79,6 +79,7 @@ without it.
 | `01-argument-labels.patch` | Swift-style argument labels, with default values |
 | `02-partial-classes.patch` | Partial classes that behave as in C# |
 | `03-extension-methods.patch` | Extension methods as in C#, and `extension Type { }` blocks, kept in the bindings that `--vapi` writes |
+| `04-gir-directories.patch` | More than one system directory for GIR files, as on Debian and Ubuntu, where GLib's are in `/usr/lib/<architecture>/gir-1.0` |
 
 ## Building
 
@@ -150,6 +151,7 @@ make test
 
 - `labels.vala`, `partial.vala` with `partial-part.vala`, and `extensions.vala` are programs
   that check the additions as they run, against the system's GLib.
+- `Sample-1.0.gir` is turned into bindings, which needs GLib's own GIR files.
 - Each file in `tests/errors/` must fail to compile, for the reason on its first line.
 
 ## Language server

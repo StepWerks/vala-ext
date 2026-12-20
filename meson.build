@@ -11,6 +11,7 @@ patches = files(
   'src/01-argument-labels.patch',
   'src/02-partial-classes.patch',
   'src/03-extension-methods.patch',
+  'src/04-gir-directories.patch',
 )
 
 fs = import('fs')

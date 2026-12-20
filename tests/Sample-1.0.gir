@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<repository version="1.2"
+            xmlns="http://www.gtk.org/introspection/core/1.0"
+            xmlns:c="http://www.gtk.org/introspection/c/1.0"
+            xmlns:glib="http://www.gtk.org/introspection/glib/1.0">
+  <include name="GLib" version="2.0"/>
+  <include name="GObject" version="2.0"/>
+  <package name="sample"/>
+  <namespace name="Sample" version="1.0" c:identifier-prefixes="Sample" c:symbol-prefixes="sample">
+    <function name="answer" c:identifier="sample_answer">
+      <return-value transfer-ownership="none"><type name="gint" c:type="int"/></return-value>
+    </function>
+  </namespace>
+</repository>

@@ -40,6 +40,15 @@ cd "$tree"
 if [ -z "$GI_GIRDIR" ] && [ -d /opt/homebrew/share/gir-1.0 ]; then
   export GI_GIRDIR=/opt/homebrew/share/gir-1.0
 fi
+# Debian and Ubuntu keep the GIR files that differ between architectures, GLib's among them,
+# in a directory of their own. src/04-gir-directories.patch lets GI_GIRDIR name both.
+if [ -z "$GI_GIRDIR" ]; then
+  arch=$(${CC:-cc} -print-multiarch 2>/dev/null || true)
+  girdir=$(pkg-config --variable=girdir gobject-introspection-1.0 || true)
+  if [ -n "$girdir" ] && [ -n "$arch" ] && [ -d "/usr/lib/$arch/gir-1.0" ]; then
+    export GI_GIRDIR="$girdir:/usr/lib/$arch/gir-1.0"
+  fi
+fi
 ./configure --disable-valadoc --prefix="$prefix"
 make
 touch "$stamp"

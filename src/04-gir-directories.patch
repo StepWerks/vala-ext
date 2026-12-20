@@ -1,0 +1,21 @@
+diff -ru a/vala/valacodecontext.vala b/vala/valacodecontext.vala
+--- a/vala/valacodecontext.vala	2026-12-20 03:20:00
++++ b/vala/valacodecontext.vala	2026-12-20 03:20:00
+@@ -725,10 +725,13 @@
+ 			}
+ 		}
+ 
+-		// Search $GI_GIRDIR set by user or retrieved from gobject-introspection-1.0.pc
+-		path = Path.build_path ("/", Config.GI_GIRDIR, girname);
+-		if (FileUtils.test (path, FileTest.EXISTS | FileTest.IS_REGULAR)) {
+-			return path;
++		// Search $GI_GIRDIR set by user or retrieved from gobject-introspection-1.0.pc: one
++		// directory or several, as in a search path
++		foreach (unowned string dir in Config.GI_GIRDIR.split (Path.SEARCHPATH_SEPARATOR_S)) {
++			path = Path.build_path ("/", dir, girname);
++			if (FileUtils.test (path, FileTest.EXISTS | FileTest.IS_REGULAR)) {
++				return path;
++			}
+ 		}
+ 
+ 		// Search /usr/share

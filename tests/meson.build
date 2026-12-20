@@ -24,6 +24,12 @@ foreach name, sources : programs
   test(name, executable(name, c, dependencies: glib, c_args: ['-w']))
 endforeach
 
+# Reading a GIR file needs GLib's, which Debian and Ubuntu keep in a directory per architecture.
+test('gir-directories', find_program('sh'),
+  args: ['-c', '"$@"', 'sh', tree / 'vapigen' / 'vapigen', '--vapidir', tree / 'vapi',
+         '--library', 'sample', '-d', meson.current_build_dir(), files('Sample-1.0.gir')],
+)
+
 # Each must fail to compile, for the reason on its first line.
 errors = [
   'label-default-not-last', 'label-unknown',
