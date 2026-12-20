@@ -105,14 +105,6 @@ Install the prerequisites with Homebrew:
 brew install muon ninja glib pkg-config flex bison vala gobject-introspection
 ```
 
-Then build and install:
-
-```sh
-muon setup build
-ninja -C build
-sudo muon -C build install
-```
-
 ### Debian and Ubuntu
 
 Install the prerequisites:
@@ -121,13 +113,15 @@ Install the prerequisites:
 sudo apt install muon-meson ninja-build build-essential libglib2.0-dev pkg-config flex bison valac gobject-introspection xz-utils patch curl
 ```
 
-Then build and install. The muon command here is `muon-meson`:
+### Build and install
+
+On either system:
 
 ```sh
-muon-meson setup build
-ninja -C build
-sudo muon-meson -C build install
+make install
 ```
+
+This builds as you and installs with `sudo`. `make` alone only builds.
 
 ## Tests
 
@@ -135,7 +129,7 @@ The tests are in `tests/`, and compile with the `valac` this repository builds, 
 installed:
 
 ```sh
-muon -C build test          # muon-meson on Debian and Ubuntu
+make test
 ```
 
 - `labels.vala`, `partial.vala` with `partial-part.vala`, and `extensions.vala` are programs
