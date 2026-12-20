@@ -1,0 +1,5 @@
+#!/bin/sh
+# Runs Homebrew's vala-language-server with vala-ext's libvala in ~/.local/lib, so it
+# understands vala-ext: argument labels, partial classes and extensions. Install it as ~/.local/bin/vala-language-server.
+DYLD_LIBRARY_PATH="$HOME/.local/lib${DYLD_LIBRARY_PATH:+:$DYLD_LIBRARY_PATH}" \
+    exec /opt/homebrew/bin/vala-language-server "$@"

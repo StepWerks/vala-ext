@@ -1,0 +1,404 @@
+diff -ru a/vala/valamemberaccess.vala b/vala/valamemberaccess.vala
+--- a/vala/valamemberaccess.vala	2026-12-18 21:46:36
++++ b/vala/valamemberaccess.vala	2026-12-18 21:46:36
+@@ -918,7 +918,19 @@
+ 			}
+ 		}
+ 		if (parent != member) {
+-			member.used = true;
++			// methods the parser wrote for labelled defaults (Parser.add_label_default_methods)
++			// stand for the method that was written: using one uses it, and their calls to
++			// each other, which pass the defaults on, are not uses
++			unowned Method? m = member as Method;
++			unowned Method? caller = context.analyzer.current_method;
++			unowned Method? written = m != null && m.label_defaults_of != null ? m.label_defaults_of : m;
++			if (caller != null && caller.label_defaults_of != null && caller.label_defaults_of == written) {
++				// passing a default on
++			} else if (written != null) {
++				written.used = true;
++			} else {
++				member.used = true;
++			}
+ 		}
+ 		member.version.check (context, source_reference);
+ 
+diff -ru a/vala/valamethod.vala b/vala/valamethod.vala
+--- a/vala/valamethod.vala	2026-12-18 21:46:36
++++ b/vala/valamethod.vala	2026-12-18 21:46:36
+@@ -59,6 +59,12 @@
+ 	public bool is_abstract { get; set; }
+ 
+ 	/**
++	 * For a method the parser wrote to fill in default values of labelled
++	 * parameters, the method that it passes them on to.
++	 */
++	public weak Method? label_defaults_of { get; set; }
++
++	/**
+ 	 * Specifies whether this method is virtual. Virtual methods may be
+ 	 * overridden by derived classes.
+ 	 */
+diff -ru a/vala/valamethodcall.vala b/vala/valamethodcall.vala
+--- a/vala/valamethodcall.vala	2026-12-18 21:46:36
++++ b/vala/valamethodcall.vala	2026-12-18 21:46:36
+@@ -48,7 +48,84 @@
+ 
+ 	private List<Expression> argument_list = new ArrayList<Expression> ();
+ 
++	// The call as written, before the parser turned its argument labels into the name.
++	private string? unlabelled_name;
++	private List<Expression>? unlabelled_arguments;
++
+ 	/**
++	 * Keeps the call as written, with its named arguments, for when the
++	 * labelled name does not exist but a varargs method takes them.
++	 */
++	public void set_unlabelled_call (string? name, List<Expression> arguments) {
++		unlabelled_name = name;
++		unlabelled_arguments = arguments;
++	}
++
++	/*
++	 * show ("props", width: 10) is show_width ("props", 10) unless there is no
++	 * show_width and show is a varargs method: then it stays as written, and
++	 * the named arguments go to the varargs as in Vala.
++	 */
++	void restore_varargs_named_arguments (CodeContext context) {
++		unowned MemberAccess? ma = call as MemberAccess;
++		if (unlabelled_name == null || ma == null) {
++			return;
++		}
++		if (lookup_call_name (context, ma, ma.member_name) != null) {
++			return;
++		}
++		var original = lookup_call_name (context, ma, unlabelled_name) as Callable;
++		if (original == null) {
++			return;
++		}
++		var parameters = original.get_parameters ();
++		if (parameters.size == 0 || !parameters[parameters.size - 1].ellipsis) {
++			return;
++		}
++
++		ma.member_name = unlabelled_name;
++		argument_list.clear ();
++		foreach (Expression arg in unlabelled_arguments) {
++			unowned NamedArgument? named = arg as NamedArgument;
++			if (named != null) {
++				named.inner.parent_node = named;
++			}
++			add_argument (arg);
++		}
++	}
++
++	// Finds what `ma' would name if it were called `name', without reporting errors.
++	Symbol? lookup_call_name (CodeContext context, MemberAccess ma, string name) {
++		if (ma.inner == null) {
++			for (unowned Symbol? scope = context.analyzer.current_symbol; scope != null; scope = scope.parent_symbol) {
++				var sym = SemanticAnalyzer.symbol_lookup_inherited (scope, name);
++				if (sym != null) {
++					return sym;
++				}
++			}
++			if (source_reference != null) {
++				foreach (UsingDirective ns in source_reference.file.current_using_directives) {
++					var sym = ns.namespace_symbol != null ? ns.namespace_symbol.scope.lookup (name) : null;
++					if (sym != null) {
++						return sym;
++					}
++				}
++			}
++			return null;
++		}
++		if (!ma.inner.check (context)) {
++			return null;
++		}
++		unowned Symbol? inner_sym = ma.inner.symbol_reference;
++		if (inner_sym is TypeSymbol || inner_sym is Namespace) {
++			return SemanticAnalyzer.symbol_lookup_inherited (inner_sym, name);
++		} else if (ma.inner.value_type != null) {
++			return ma.inner.value_type.get_member (name);
++		}
++		return null;
++	}
++
++	/**
+ 	 * Creates a new invocation expression.
+ 	 *
+ 	 * @param call             method to call
+@@ -175,6 +252,8 @@
+ 			error = !base.check (context);
+ 			return !error;
+ 		}
++
++		restore_varargs_named_arguments (context);
+ 
+ 		if (!call.check (context)) {
+ 			/* if method resolving didn't succeed, skip this check */
+diff -ru a/vala/valaparser.vala b/vala/valaparser.vala
+--- a/vala/valaparser.vala	2026-12-18 21:46:36
++++ b/vala/valaparser.vala	2026-12-18 21:46:36
+@@ -696,8 +696,15 @@
+ 			var expr = parse_expression ();
+ 			var ma = expr as MemberAccess;
+ 			if (ma != null && ma.inner == null && accept (TokenType.COLON)) {
+-				// named argument
+-				expr = parse_expression ();
++				// named argument, or labelled argument: `into: out x'
++				var value_begin = get_location ();
++				if (accept (TokenType.REF)) {
++					expr = new UnaryExpression (UnaryOperator.REF, parse_expression (), get_src (value_begin));
++				} else if (accept (TokenType.OUT)) {
++					expr = new UnaryExpression (UnaryOperator.OUT, parse_expression (), get_src (value_begin));
++				} else {
++					expr = parse_expression ();
++				}
+ 				return new NamedArgument (ma.member_name, expr, get_src (begin));
+ 			} else {
+ 				return expr;
+@@ -923,14 +930,44 @@
+ 			}
+ 			return expr;
+ 		} else {
++			var unlabelled_name = (inner is MemberAccess) ? ((MemberAccess) inner).member_name : null;
++			var unlabelled_arguments = new ArrayList<Expression> ();
++			unlabelled_arguments.add_all (arg_list);
++			bool labelled = apply_argument_labels (inner, arg_list);
+ 			var expr = new MethodCall (inner, src);
+ 			foreach (Expression arg in arg_list) {
+ 				expr.add_argument (arg);
+ 			}
++			if (labelled) {
++				// kept for a varargs method that takes them as named arguments
++				expr.set_unlabelled_call (unlabelled_name, unlabelled_arguments);
++			}
+ 			return expr;
+ 		}
+ 	}
+ 
++	// Sugar: obj.move (from: a, to: b) is obj.move_from_to (a, b).
++	// Object (prop: value) keeps its named arguments. Returns whether it changed the call.
++	bool apply_argument_labels (Expression call, List<Expression> arg_list) {
++		unowned MemberAccess? ma = call as MemberAccess;
++		if (ma == null || ma.member_name == "Object") {
++			return false;
++		}
++		var name = new StringBuilder (ma.member_name);
++		bool labelled = false;
++		for (int i = 0; i < arg_list.size; i++) {
++			var named = arg_list[i] as NamedArgument;
++			if (named != null) {
++				name.append_c ('_');
++				name.append (named.name);
++				arg_list[i] = named.inner;
++				labelled = true;
++			}
++		}
++		ma.member_name = name.str;
++		return labelled;
++	}
++
+ 	Expression parse_element_access (SourceLocation begin, Expression inner) throws ParseError {
+ 		Expression? stop = null;
+ 		List<Expression> index_list;
+@@ -3273,16 +3310,29 @@
+ 			method.is_extern = true;
+ 		}
+ 		expect (TokenType.OPEN_PARENS);
++		// argument labels become part of the name: move(from: a, to: b) is move_from_to
++		var base_name = method.name;
++		var labelled_name = new StringBuilder (method.name);
++		var labels = new ArrayList<string?> ();
+ 		if (current () != TokenType.CLOSE_PARENS) {
+ 			do {
+-				var param = parse_parameter ();
++				var param = parse_parameter (true);
+ 				method.add_parameter (param);
++				labels.add (last_parameter_label);
++				if (last_parameter_label != null) {
++					labelled_name.append_c ('_');
++					labelled_name.append (last_parameter_label);
++				}
+ 			} while (accept (TokenType.COMMA));
+ 		}
+ 		expect (TokenType.CLOSE_PARENS);
++		method.name = labelled_name.str;
++		var error_types = new ArrayList<DataType> ();
+ 		if (accept (TokenType.THROWS)) {
+ 			do {
+-				method.add_error_type (parse_type (true, false));
++				var error_type = parse_type (true, false);
++				error_types.add (error_type);
++				method.add_error_type (error_type);
+ 			} while (accept (TokenType.COMMA));
+ 		}
+ 		while (accept (TokenType.REQUIRES)) {
+@@ -3301,8 +3351,100 @@
+ 		}
+ 
+ 		parent.add_method (method);
++		add_label_default_methods (parent, method, base_name, labels, error_types);
+ 	}
+ 
++	/*
++	 * Labelled parameters with default values may be left out of a call, which
++	 * changes the name called: for
++	 *     void add_row (string code, result: string = "", note: string = "")
++	 * add_row (c) calls add_row and add_row (c, result: r) calls add_row_result.
++	 * So each name gets a method that passes the default on, one parameter at a
++	 * time from the end: add_row (c) is add_row_result (c, ""), and
++	 * add_row_result (c, r) is add_row_result_note (c, r, "").
++	 */
++	void add_label_default_methods (Symbol parent, Method method, string base_name, List<string?> labels, List<DataType> error_types) {
++		var parameters = method.get_parameters ();
++		int first = parameters.size;
++		while (first > 0 && labels[first - 1] != null && parameters[first - 1].initializer != null) {
++			first--;
++		}
++		for (int i = 0; i < first; i++) {
++			if (labels[i] != null && parameters[i].initializer != null) {
++				Report.error (parameters[i].source_reference, "a labelled parameter with a default value must come after the parameters without one");
++				return;
++			}
++		}
++		if (first == parameters.size) {
++			return;
++		}
++		if (method.overrides) {
++			// the overridden method already has the shorter names
++			for (int i = first; i < parameters.size; i++) {
++				parameters[i].initializer = null;
++			}
++			return;
++		}
++		if (method.coroutine || method.get_type_parameters ().size > 0 || method.source_reference.file.file_type == SourceFileType.PACKAGE) {
++			Report.error (method.source_reference, "labelled parameters with default values are not supported on async, generic or bound methods");
++			return;
++		}
++
++		for (int count = parameters.size - 1; count >= first; count--) {
++			var src = parameters[count].source_reference;
++			var wrapper = new Method (labelled_prefix (base_name, labels, count), method.return_type.copy (), method.source_reference);
++			wrapper.access = method.access;
++			wrapper.binding = method.binding;
++			// a call to it counts as a use of `method' (see MemberAccess.check),
++			// and it gets no "never used" warning of its own
++			wrapper.label_defaults_of = method;
++			wrapper.used = true;
++			foreach (var error_type in error_types) {
++				wrapper.add_error_type (error_type.copy ());
++			}
++
++			var call = new MethodCall (new MemberAccess.simple (labelled_prefix (base_name, labels, count + 1), src), src);
++			for (int i = 0; i < count; i++) {
++				var param = parameters[i];
++				var copy = new Parameter (param.name, param.variable_type.copy (), param.source_reference);
++				copy.direction = param.direction;
++				copy.params_array = param.params_array;
++				wrapper.add_parameter (copy);
++				Expression arg = new MemberAccess.simple (param.name, src);
++				if (param.direction == ParameterDirection.OUT) {
++					arg = new UnaryExpression (UnaryOperator.OUT, arg, src);
++				} else if (param.direction == ParameterDirection.REF) {
++					arg = new UnaryExpression (UnaryOperator.REF, arg, src);
++				}
++				call.add_argument (arg);
++			}
++			// the default moves from the parameter to the call that fills it in
++			call.add_argument (parameters[count].initializer);
++			parameters[count].initializer = null;
++
++			wrapper.body = new Block (src);
++			if (method.return_type is VoidType) {
++				wrapper.body.add_statement (new ExpressionStatement (call, src));
++			} else {
++				wrapper.body.add_statement (new ReturnStatement (call, src));
++			}
++			wrapper.external = false;
++			parent.add_method (wrapper);
++		}
++	}
++
++	// The name of a method with the labels of only its first `count' parameters.
++	static string labelled_prefix (string base_name, List<string?> labels, int count) {
++		var name = new StringBuilder (base_name);
++		for (int i = 0; i < count; i++) {
++			if (labels[i] != null) {
++				name.append_c ('_');
++				name.append (labels[i]);
++			}
++		}
++		return name.str;
++	}
++
+ 	void parse_property_declaration (Symbol parent, List<Attribute>? attrs) throws ParseError {
+ 		var begin = get_location ();
+ 		var access = parse_access_modifier ();
+@@ -3810,13 +3952,37 @@
+ 		}
+ 	}
+ 
+-	Parameter parse_parameter () throws ParseError {
++	// Argument label of the parameter parse_parameter () read last, or null.
++	string? last_parameter_label;
++
++	// Reads `label:' when the next two tokens are an identifier and a colon.
++	string? parse_parameter_label () {
++		try {
++			skip_identifier ();
++		} catch (ParseError e) {
++			return null;
++		}
++		var label = get_last_string ();
++		if (accept (TokenType.COLON)) {
++			return label;
++		}
++		prev ();
++		return null;
++	}
++
++	Parameter parse_parameter (bool allow_label = false) throws ParseError {
+ 		var attrs = parse_attributes ();
+ 		var begin = get_location ();
++		last_parameter_label = null;
+ 		if (accept (TokenType.ELLIPSIS)) {
+ 			// varargs
+ 			return new Parameter.with_ellipsis (get_src (begin));
+ 		}
++		// labelled parameter: `label: Type name' or `label: Type'
++		string? label = parse_parameter_label ();
++		if (label != null && !allow_label) {
++			throw new ParseError.SYNTAX ("argument labels are only supported on methods");
++		}
+ 		bool params_array = accept (TokenType.PARAMS);
+ 		var direction = ParameterDirection.IN;
+ 		if (accept (TokenType.OUT)) {
+@@ -3836,7 +4002,13 @@
+ 			// out parameters own the value by default
+ 			type = parse_type (true, false);
+ 		}
+-		string id = parse_identifier ();
++		string id;
++		if (label != null && (current () == TokenType.COMMA || current () == TokenType.CLOSE_PARENS || current () == TokenType.ASSIGN)) {
++			// `label: Type' names the parameter after its label
++			id = label;
++		} else {
++			id = parse_identifier ();
++		}
+ 
+ 		type = parse_inline_array_type (type);
+ 
+@@ -3844,9 +4016,13 @@
+ 		set_attributes (param, attrs);
+ 		param.direction = direction;
+ 		param.params_array = params_array;
++		if (label != null && params_array) {
++			throw new ParseError.SYNTAX ("a params array cannot have an argument label");
++		}
+ 		if (accept (TokenType.ASSIGN)) {
+ 			param.initializer = parse_expression ();
+ 		}
++		last_parameter_label = label;
+ 		return param;
+ 	}
+ 

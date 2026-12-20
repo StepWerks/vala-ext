@@ -1,0 +1,574 @@
+diff -ru a/vala/valacodewriter.vala b/vala/valacodewriter.vala
+--- a/vala/valacodewriter.vala	2026-12-19 21:41:12
++++ b/vala/valacodewriter.vala	2026-12-19 21:41:12
+@@ -148,6 +148,37 @@
+ 		}
+ 	}
+ 
++	// An extension block, written as it was declared: `extension Type { }', its methods
++	// without `static' and without their receiver, `this', which the parser adds again.
++	bool in_extension_block;
++
++	void write_extension_block (Namespace ns) {
++		DataType? receiver = null;
++		foreach (var m in ns.get_methods ()) {
++			if (m.get_parameters ().size > 0 && m.get_parameters ()[0].extension_receiver) {
++				receiver = m.get_parameters ()[0].variable_type;
++				break;
++			}
++		}
++		if (receiver == null) {
++			return;
++		}
++		write_indent ();
++		write_string ("extension ");
++		var type = receiver.copy ();
++		type.value_owned = true;
++		write_type (type);
++		write_begin_block ();
++		var old_scope = current_scope;
++		current_scope = ns.scope;
++		in_extension_block = true;
++		visit_sorted (ns.get_methods ());
++		in_extension_block = false;
++		current_scope = old_scope;
++		write_end_block ();
++		write_newline ();
++	}
++
+ 	public override void visit_namespace (Namespace ns) {
+ 		if (ns.external_package) {
+ 			return;
+@@ -176,6 +207,11 @@
+ 			}
+ 		}
+ 
++		if (ns.is_extension_block) {
++			write_extension_block (ns);
++			return;
++		}
++
+ 		write_attributes (ns);
+ 
+ 		write_indent ();
+@@ -668,6 +704,10 @@
+ 				write_string ("params ");
+ 			}
+ 
++			if (param.extension_receiver) {
++				write_string ("this ");
++			}
++
+ 			if (param.direction == ParameterDirection.IN) {
+ 				if (param.variable_type.value_owned) {
+ 					write_string ("owned ");
+@@ -821,7 +861,7 @@
+ 				write_string ("new ");
+ 			}
+ 
+-			if (m.binding == MemberBinding.STATIC) {
++			if (m.binding == MemberBinding.STATIC && !(in_extension_block && m.extension_block)) {
+ 				write_string ("static ");
+ 			} else if (m.binding == MemberBinding.CLASS) {
+ 				write_string ("class ");
+@@ -842,12 +882,12 @@
+ 
+ 			write_identifier (m.name);
+ 
+-			write_type_parameters (m.get_type_parameters ());
++			write_type_parameters (own_type_parameters (m));
+ 
+ 			write_string (" ");
+ 		}
+ 
+-		write_params (m.get_parameters ());
++		write_params (own_parameters (m));
+ 
+ 		var error_types = new ArrayList<DataType> ();
+ 		m.get_error_types (error_types);
+@@ -856,6 +896,40 @@
+ 		write_code_block (m.body);
+ 
+ 		write_newline ();
++	}
++
++	// In an extension block, the type parameters of its receiver (`extension List<T>') are
++	// the block's, and the receiver is implicit.
++	List<TypeParameter> own_type_parameters (Method m) {
++		if (!(in_extension_block && m.extension_block) || m.get_parameters ().size == 0) {
++			return m.get_type_parameters ();
++		}
++		var receiver_type = m.get_parameters ()[0].variable_type;
++		var result = new ArrayList<TypeParameter> ();
++		foreach (var p in m.get_type_parameters ()) {
++			bool of_block = false;
++			foreach (var arg in receiver_type.get_type_arguments ()) {
++				if (arg is GenericType && ((GenericType) arg).type_parameter == p) {
++					of_block = true;
++				}
++			}
++			if (!of_block) {
++				result.add (p);
++			}
++		}
++		return result;
++	}
++
++	List<Parameter> own_parameters (Method m) {
++		var parameters = m.get_parameters ();
++		if (!(in_extension_block && m.extension_block) || parameters.size == 0 || !parameters[0].extension_receiver) {
++			return parameters;
++		}
++		var result = new ArrayList<Parameter> ();
++		for (int i = 1; i < parameters.size; i++) {
++			result.add (parameters[i]);
++		}
++		return result;
+ 	}
+ 
+ 	public override void visit_creation_method (CreationMethod m) {
+diff -ru a/vala/valamemberaccess.vala b/vala/valamemberaccess.vala
+--- a/vala/valamemberaccess.vala	2026-12-19 21:41:12
++++ b/vala/valamemberaccess.vala	2026-12-19 21:41:12
+@@ -251,7 +251,7 @@
+ 			symbol_reference = base_symbol.scope.lookup (member_name);
+ 		} else if (inner == null) {
+ 			if (member_name == "this") {
+-				if (!context.analyzer.is_in_instance_method ()) {
++				if (!context.analyzer.is_in_instance_method () && get_extension_block_method (context) == null) {
+ 					error = true;
+ 					Report.error (source_reference, "This access invalid outside of instance methods");
+ 					return false;
+@@ -302,6 +302,21 @@
+ 
+ 				symbol_reference = SemanticAnalyzer.symbol_lookup_inherited (sym, member_name);
+ 
++				if (symbol_reference == null && sym is Method && ((Method) sym).extension_block) {
++					// in an extension block, a member of the receiver: implicit this
++					var receiver = ((Method) sym).get_parameters ()[0];
++					var member = receiver.variable_type.get_member (member_name);
++					if (member != null && is_instance_symbol (member)) {
++						inner = new MemberAccess (null, "this", source_reference);
++						inner.value_type = receiver.variable_type.copy ();
++						inner.value_type.value_owned = false;
++						inner.symbol_reference = receiver;
++						symbol_reference = inner.value_type.get_member (member_name);
++						this_parameter = receiver;
++						may_access_instance_members = true;
++					}
++				}
++
+ 				if (!is_with_variable_access && symbol_reference == null && sym is WithStatement) {
+ 					unowned WithStatement w = (WithStatement) sym;
+ 
+@@ -1136,6 +1151,16 @@
+ 		} else {
+ 			return false;
+ 		}
++	}
++
++	// The method of an `extension Type { ... }' block this code is in, if any.
++	static unowned Method? get_extension_block_method (CodeContext context) {
++		for (unowned Symbol? sym = context.analyzer.current_symbol; sym != null; sym = sym.parent_symbol) {
++			if (sym is Method && ((Method) sym).extension_block) {
++				return (Method) sym;
++			}
++		}
++		return null;
+ 	}
+ 
+ 	public void check_lvalue_access () {
+diff -ru a/vala/valamethod.vala b/vala/valamethod.vala
+--- a/vala/valamethod.vala	2026-12-19 21:41:12
++++ b/vala/valamethod.vala	2026-12-19 21:41:12
+@@ -65,6 +65,23 @@
+ 	public weak Method? label_defaults_of { get; set; }
+ 
+ 	/**
++	 * Whether this is an extension method: a static method whose first
++	 * parameter is written `this Type name'.
++	 */
++	/**
++	 * Whether this method was declared in an `extension Type { ... }' block,
++	 * where `this' and unqualified member names refer to the first parameter.
++	 */
++	public bool extension_block { get; set; }
++
++	public bool is_extension {
++		get {
++			var parameters = get_parameters ();
++			return parameters.size > 0 && parameters[0].extension_receiver;
++		}
++	}
++
++	/**
+ 	 * Specifies whether this method is virtual. Virtual methods may be
+ 	 * overridden by derived classes.
+ 	 */
+@@ -753,6 +770,30 @@
+ 		}
+ 
+ 		checked = true;
++
++		// extension methods, as in C#: static, with `this' on the first parameter only
++		var parameters = get_parameters ();
++		for (int i = 0; i < parameters.size; i++) {
++			var param = parameters[i];
++			if (!param.extension_receiver) {
++				continue;
++			}
++			string? problem = null;
++			if (i != 0) {
++				problem = "only the first parameter of an extension method can be `this'";
++			} else if (binding != MemberBinding.STATIC) {
++				problem = "extension methods must be static";
++			} else if (param.direction != ParameterDirection.IN || param.params_array) {
++				problem = "the `this' parameter of an extension method cannot be ref, out or params";
++			} else if (!(parent_symbol is Namespace || parent_symbol is Class)) {
++				problem = "extension methods must be declared in a namespace or a class";
++			}
++			if (problem != null) {
++				Report.error (param.source_reference, problem);
++				error = true;
++				return false;
++			}
++		}
+ 
+ 		if (this_parameter != null) {
+ 			this_parameter.check (context);
+diff -ru a/vala/valamethodcall.vala b/vala/valamethodcall.vala
+--- a/vala/valamethodcall.vala	2026-12-19 21:41:12
++++ b/vala/valamethodcall.vala	2026-12-19 21:41:12
+@@ -94,6 +94,125 @@
+ 		}
+ 	}
+ 
++	/*
++	 * Extension methods, as in C#: text.word_count () is Strings.word_count (text)
++	 * when the type of `text' has no member word_count, and a static method
++	 *     int word_count (this string s)
++	 * is in scope: declared in an enclosing namespace or one named by a using
++	 * directive, directly or in one of its classes. Members of the type win.
++	 */
++	void apply_extension_method (CodeContext context) {
++		unowned MemberAccess? ma = call as MemberAccess;
++		if (ma == null || ma.inner == null || ma.null_safe_access) {
++			return;
++		}
++		if (!ma.inner.check (context)) {
++			return;
++		}
++		unowned Symbol? inner_sym = ma.inner.symbol_reference;
++		if (inner_sym is TypeSymbol || inner_sym is Namespace) {
++			// Type.member: not an instance
++			return;
++		}
++		var receiver_type = ma.inner.value_type;
++		if (receiver_type == null || receiver_type.get_member (ma.member_name) != null) {
++			return;
++		}
++
++		var matches = new ArrayList<Method> ();
++		foreach (var ns in get_namespaces_in_scope (context)) {
++			var candidates = new ArrayList<Method> ();
++			candidates.add_all (ns.get_methods ());
++			foreach (var cl in ns.get_classes ()) {
++				candidates.add_all (cl.get_methods ());
++			}
++			foreach (var block in ns.get_namespaces ()) {
++				if (block.is_extension_block) {
++					candidates.add_all (block.get_methods ());
++				}
++			}
++			foreach (var m in candidates) {
++				if (m.name != ma.member_name || !m.is_extension || m.binding != MemberBinding.STATIC) {
++					continue;
++				}
++				var receiver_param = m.get_parameters ()[0];
++				if (receiver_param.variable_type == null || !receiver_type.compatible (receiver_param.variable_type)) {
++					continue;
++				}
++				if (!(m in matches)) {
++					matches.add (m);
++				}
++			}
++		}
++		if (matches.size == 0) {
++			return;
++		}
++
++		// As in C#, the most specific receiver wins: one whose type converts to the types
++		// of all the others, as int does to double and a subclass to its base class.
++		Method? found = null;
++		foreach (var m in matches) {
++			var type = m.get_parameters ()[0].variable_type;
++			bool most_specific = true;
++			foreach (var other in matches) {
++				var other_type = other.get_parameters ()[0].variable_type;
++				if (other != m && (!type.compatible (other_type) || other_type.compatible (type))) {
++					most_specific = false;
++					break;
++				}
++			}
++			if (most_specific) {
++				found = m;
++				break;
++			}
++		}
++		if (found == null) {
++			error = true;
++			Report.error (source_reference, "ambiguous call of extension method `%s': `%s' and `%s'", ma.member_name, matches[0].get_full_name (), matches[1].get_full_name ());
++			return;
++		}
++
++		// call the static method by its full name, with the receiver as first argument
++		var src = ma.source_reference;
++		var names = new ArrayList<string> ();
++		for (unowned Symbol? sym = found; sym != null && sym.name != null; sym = sym.parent_symbol) {
++			names.insert (0, sym.name);
++		}
++		MemberAccess? target = null;
++		foreach (var name in names) {
++			var access = new MemberAccess (target, name, src);
++			access.qualified = (target == null);
++			target = access;
++		}
++		foreach (var type_arg in ma.get_type_arguments ()) {
++			target.add_type_argument (type_arg.copy ());
++		}
++		var receiver = ma.inner;
++		_call = target;
++		target.parent_node = this;
++		argument_list.insert (0, receiver);
++		receiver.parent_node = this;
++	}
++
++	// The enclosing namespaces and those named by the file's using directives.
++	List<Namespace> get_namespaces_in_scope (CodeContext context) {
++		var namespaces = new ArrayList<Namespace> ();
++		for (unowned Symbol? sym = context.analyzer.current_symbol; sym != null; sym = sym.parent_symbol) {
++			if (sym is Namespace && !(((Namespace) sym) in namespaces)) {
++				namespaces.add ((Namespace) sym);
++			}
++		}
++		if (source_reference != null) {
++			foreach (UsingDirective directive in source_reference.file.current_using_directives) {
++				unowned Namespace? ns = directive.namespace_symbol as Namespace;
++				if (ns != null && !(ns in namespaces)) {
++					namespaces.add (ns);
++				}
++			}
++		}
++		return namespaces;
++	}
++
+ 	// Finds what `ma' would name if it were called `name', without reporting errors.
+ 	Symbol? lookup_call_name (CodeContext context, MemberAccess ma, string name) {
+ 		if (ma.inner == null) {
+@@ -254,6 +373,10 @@
+ 		}
+ 
+ 		restore_varargs_named_arguments (context);
++		apply_extension_method (context);
++		if (error) {
++			return false;
++		}
+ 
+ 		if (!call.check (context)) {
+ 			/* if method resolving didn't succeed, skip this check */
+diff -ru a/vala/valanamespace.vala b/vala/valanamespace.vala
+--- a/vala/valanamespace.vala	2026-12-19 21:41:12
++++ b/vala/valanamespace.vala	2026-12-19 21:41:12
+@@ -36,6 +36,12 @@
+ 	private List<Field> fields = new ArrayList<Field> ();
+ 	private List<Method> methods = new ArrayList<Method> ();
+ 
++	/**
++	 * Whether the parser made this namespace for an `extension Type { ... }'
++	 * block. Its extension methods are found from the namespace around it.
++	 */
++	public bool is_extension_block { get; set; }
++
+ 	private List<Comment> comments = new ArrayList<Comment> ();
+ 
+ 	private List<Namespace> namespaces = new ArrayList<Namespace> ();
+diff -ru a/vala/valaparameter.vala b/vala/valaparameter.vala
+--- a/vala/valaparameter.vala	2026-12-19 21:41:12
++++ b/vala/valaparameter.vala	2026-12-19 21:41:12
+@@ -42,6 +42,12 @@
+ 	 */
+ 	public bool params_array { get; set; }
+ 
++	/**
++	 * Whether this is the `this' parameter of an extension method, which lets
++	 * the method be called as if it were a member of its first argument.
++	 */
++	public bool extension_receiver { get; set; }
++
+ 	public bool captured { get; set; }
+ 
+ 	public bool format_arg {
+diff -ru a/vala/valaparser.vala b/vala/valaparser.vala
+--- a/vala/valaparser.vala	2026-12-19 21:41:12
++++ b/vala/valaparser.vala	2026-12-19 21:41:12
+@@ -2775,6 +2775,10 @@
+ 			parse_main_block (parent);
+ 			return;
+ 		default:
++			if (is_extension_block_start ()) {
++				parse_extension_block (parent, attrs);
++				return;
++			}
+ 			if (root) {
+ 				bool is_expr = is_expression ();
+ 				if (is_expr) {
+@@ -2964,6 +2968,86 @@
+ 		return RecoveryState.EOF;
+ 	}
+ 
++	/*
++	 * An extension block, as in Swift:
++	 *     extension string {
++	 *         public int word_count () { return this.split (" ").length; }
++	 *     }
++	 * Each method becomes an extension method with the receiver as its first
++	 * parameter, named `this':  int word_count (this string this).
++	 * The methods go in a namespace of their own (stringExtensions), so two
++	 * blocks can have methods of the same name. Type arguments of the receiver
++	 * written as one capital letter, as in `extension Gee.List<T>', become
++	 * type parameters of each method.
++	 */
++	DataType? extension_block_receiver;
++	List<string> extension_block_type_parameters;
++
++	bool is_extension_block_start () {
++		if (current () != TokenType.IDENTIFIER || get_current_string () != "extension") {
++			return false;
++		}
++		var begin = get_location ();
++		next ();
++		bool result = false;
++		try {
++			skip_type ();
++			result = (current () == TokenType.OPEN_BRACE);
++		} catch (ParseError e) {
++		}
++		rollback (begin);
++		return result;
++	}
++
++	void parse_extension_block (Symbol parent, List<Attribute>? attrs) throws ParseError {
++		var begin = get_location ();
++		next (); // `extension'
++		var receiver = parse_type (true, false);
++		var src = get_src (begin);
++		if (!(parent is Namespace)) {
++			throw new ParseError.SYNTAX ("extension blocks must be declared in a namespace");
++		}
++		if (attrs != null) {
++			Report.error (src, "attributes are not allowed on extension blocks");
++		}
++
++		string type_name = "Array";
++		var unresolved = receiver as UnresolvedType;
++		if (unresolved != null) {
++			type_name = unresolved.unresolved_symbol.name;
++		}
++		var type_parameters = new ArrayList<string> ();
++		foreach (var type_arg in receiver.get_type_arguments ()) {
++			var arg = type_arg as UnresolvedType;
++			if (arg != null && arg.unresolved_symbol.inner == null && arg.get_type_arguments ().size == 0) {
++				var name = arg.unresolved_symbol.name;
++				if (name.length == 1 && name[0].isupper ()) {
++					type_parameters.add (name);
++				}
++			}
++		}
++
++		var ns = new Namespace (type_name + "Extensions", src);
++		ns.is_extension_block = true;
++		var old_receiver = extension_block_receiver;
++		var old_type_parameters = extension_block_type_parameters;
++		extension_block_receiver = receiver;
++		extension_block_type_parameters = type_parameters;
++		try {
++			parse_declarations (ns);
++		} finally {
++			extension_block_receiver = old_receiver;
++			extension_block_type_parameters = old_type_parameters;
++		}
++
++		if (ns.get_classes ().size + ns.get_interfaces ().size + ns.get_structs ().size + ns.get_enums ().size
++		    + ns.get_error_domains ().size + ns.get_delegates ().size + ns.get_constants ().size
++		    + ns.get_fields ().size + ns.get_namespaces ().size > 0) {
++			Report.error (src, "extension blocks may only contain methods");
++		}
++		parent.add_namespace (ns);
++	}
++
+ 	void parse_namespace_declaration (Symbol parent, List<Attribute>? attrs) throws ParseError {
+ 		var begin = get_location ();
+ 		expect (TokenType.NAMESPACE);
+@@ -3353,6 +3437,23 @@
+ 		var base_name = method.name;
+ 		var labelled_name = new StringBuilder (method.name);
+ 		var labels = new ArrayList<string?> ();
++		if (extension_block_receiver != null) {
++			// in an extension block: the receiver is the first parameter, `this'
++			if (method.binding != MemberBinding.STATIC || ModifierFlags.STATIC in flags) {
++				Report.error (method.source_reference, "methods in an extension block cannot be static or class methods");
++			}
++			method.binding = MemberBinding.STATIC;
++			method.extension_block = true;
++			foreach (var name in extension_block_type_parameters) {
++				method.add_type_parameter (new TypeParameter (name, method.source_reference));
++			}
++			var receiver = new Parameter ("this", extension_block_receiver.copy (), method.source_reference);
++			receiver.variable_type.value_owned = false;
++			receiver.set_attribute_string ("CCode", "cname", "self");
++			receiver.extension_receiver = true;
++			method.add_parameter (receiver);
++			labels.add (null);
++		}
+ 		if (current () != TokenType.CLOSE_PARENS) {
+ 			do {
+ 				var param = parse_parameter (true);
+@@ -3438,6 +3539,7 @@
+ 			// and it gets no "never used" warning of its own
+ 			wrapper.label_defaults_of = method;
+ 			wrapper.used = true;
++			wrapper.extension_block = method.extension_block;
+ 			foreach (var error_type in error_types) {
+ 				wrapper.add_error_type (error_type.copy ());
+ 			}
+@@ -3448,6 +3550,10 @@
+ 				var copy = new Parameter (param.name, param.variable_type.copy (), param.source_reference);
+ 				copy.direction = param.direction;
+ 				copy.params_array = param.params_array;
++				copy.extension_receiver = param.extension_receiver;
++				if (param.get_attribute_string ("CCode", "cname") != null) {
++					copy.set_attribute_string ("CCode", "cname", param.get_attribute_string ("CCode", "cname"));
++				}
+ 				wrapper.add_parameter (copy);
+ 				Expression arg = new MemberAccess.simple (param.name, src);
+ 				if (param.direction == ParameterDirection.OUT) {
+@@ -4044,6 +4150,11 @@
+ 		if (label != null && !allow_label) {
+ 			throw new ParseError.SYNTAX ("argument labels are only supported on methods");
+ 		}
++		// extension method receiver, as in C#: `this Type name'
++		bool extension_receiver = accept (TokenType.THIS);
++		if (extension_receiver && !allow_label) {
++			throw new ParseError.SYNTAX ("`this' parameters are only supported on methods");
++		}
+ 		bool params_array = accept (TokenType.PARAMS);
+ 		var direction = ParameterDirection.IN;
+ 		if (accept (TokenType.OUT)) {
+@@ -4077,6 +4188,7 @@
+ 		set_attributes (param, attrs);
+ 		param.direction = direction;
+ 		param.params_array = params_array;
++		param.extension_receiver = extension_receiver;
+ 		if (label != null && params_array) {
+ 			throw new ParseError.SYNTAX ("a params array cannot have an argument label");
+ 		}

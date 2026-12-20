@@ -1,0 +1,2 @@
+option('vala_source', type: 'string', value: '',
+  description: 'An unpacked Vala 0.56.19, or its tarball. Empty: download it.')

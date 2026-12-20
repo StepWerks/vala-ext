@@ -1,0 +1,229 @@
+diff -ru a/codegen/valaccodemethodcallmodule.vala b/codegen/valaccodemethodcallmodule.vala
+--- a/codegen/valaccodemethodcallmodule.vala	2026-12-18 21:46:36
++++ b/codegen/valaccodemethodcallmodule.vala	2026-12-18 21:46:36
+@@ -25,6 +25,19 @@
+ using GLib;
+ 
+ public class Vala.CCodeMethodCallModule : CCodeAssignmentModule {
++	/*
++	 * The source file whose C code holds the signal's tables: its class's file.
++	 * For a partial class that is the file of its first part, which need not be
++	 * the file of the part that declares the signal.
++	 */
++	protected static unowned SourceFile? get_signal_file (Signal sig) {
++		unowned Symbol? parent = sig.parent_symbol;
++		if (parent != null && parent.source_reference != null) {
++			return parent.source_reference.file;
++		}
++		return sig.source_reference.file;
++	}
++
+ 	public override void visit_method_call (MethodCall expr) {
+ 		// the bare function call
+ 		var ccall = new CCodeFunctionCall (get_cvalue (expr.call));
+@@ -750,7 +763,7 @@
+ 
+ 			if (ma != null && ma.inner is BaseAccess && sig.is_virtual) {
+ 				// normal return value for base access
+-			} else if (!get_ccode_has_emitter (sig) || ma.source_reference.file == sig.source_reference.file) {
++			} else if (!get_ccode_has_emitter (sig) || ma.source_reference.file == get_signal_file (sig)) {
+ 				return_result_via_out_param = true;
+ 			}
+ 		}
+diff -ru a/codegen/valagsignalmodule.vala b/codegen/valagsignalmodule.vala
+--- a/codegen/valagsignalmodule.vala	2026-12-18 21:46:36
++++ b/codegen/valagsignalmodule.vala	2026-12-18 21:46:36
+@@ -537,7 +537,7 @@
+ 			return new CCodeMemberAccess.pointer (vcast, m.name);
+ 		}
+ 
+-		if (!sig.external_package && expr.source_reference.file == sig.source_reference.file && !(sig is DynamicSignal)) {
++		if (!sig.external_package && expr.source_reference.file == get_signal_file (sig) && !(sig is DynamicSignal)) {
+ 			var ccall = new CCodeFunctionCall (new CCodeIdentifier ("g_signal_emit"));
+ 			ccall.add_argument (pub_inst);
+ 			ccall.add_argument (get_signal_id_cexpression (sig));
+@@ -550,7 +550,7 @@
+ 		} else if (get_ccode_has_emitter (sig)) {
+ 			string emitter_func;
+ 			if (sig.emitter != null) {
+-				if (!sig.external_package && expr.source_reference.file != sig.source_reference.file) {
++				if (!sig.external_package && expr.source_reference.file != get_signal_file (sig)) {
+ 					generate_method_declaration (sig.emitter, cfile);
+ 				}
+ 				emitter_func = get_ccode_lower_case_name (sig.emitter);
+diff -ru a/vala/valaparser.vala b/vala/valaparser.vala
+--- a/vala/valaparser.vala	2026-12-18 21:46:36
++++ b/vala/valaparser.vala	2026-12-18 21:46:36
+@@ -45,6 +45,10 @@
+ 	static int next_local_func_id = 0;
+ 
+ 	PartialInfo[] partials;
++	// partial classes whose default construction method waits for all their parts
++	ArrayList<Class> partial_classes = new ArrayList<Class> ();
++	// partial classes with a part that gives an access modifier
++	ArrayList<Class> partials_with_access = new ArrayList<Class> ();
+ 
+ 	struct TokenInfo {
+ 		public TokenType type;
+@@ -87,6 +91,14 @@
+ 	public void parse (CodeContext context) {
+ 		this.context = context;
+ 		context.accept (this);
++		// a partial class gets a default construction method when none of its parts declares one
++		foreach (var cl in partial_classes) {
++			if (cl.default_construction_method == null) {
++				add_default_construction_method (cl);
++			}
++		}
++		partial_classes.clear ();
++		partials_with_access.clear ();
+ 		this.context = null;
+ 	}
+ 
+@@ -3005,6 +3017,7 @@
+ 
+ 	void parse_class_declaration (Symbol parent, List<Attribute>? attrs, bool partial_reparse = false) throws ParseError {
+ 		var begin = get_location ();
++		bool explicit_access = is_access_modifier (current ());
+ 		var access = parse_access_modifier ();
+ 		var flags = parse_type_declaration_modifiers ();
+ 		expect (TokenType.CLASS);
+@@ -3026,9 +3039,6 @@
+ 			cl.is_sealed = true;
+ 		}
+ 		if (ModifierFlags.PARTIAL in flags) {
+-			if (!context.experimental) {
+-				Report.warning (cl.source_reference, "`partial' classes are experimental");
+-			}
+ 			cl.is_partial = true;
+ 		}
+ 		if (ModifierFlags.EXTERN in flags) {
+@@ -3059,22 +3069,41 @@
+ 				parent = p;
+ 			}
+ 		}
+-		if (old_cl != null && old_cl.is_partial) {
+-			if (cl.is_partial != old_cl.is_partial) {
+-				Report.error (cl.source_reference, "conflicting partial and not partial declarations of `%s'", cl.name);
+-				cl.error = true;
++		if (old_cl != null && !old_cl.is_partial) {
++			Report.error (cl.source_reference, "`%s' is declared without `partial' elsewhere", cl.name);
++			Report.notice (old_cl.source_reference, "previous declaration of `%s' was here", old_cl.name);
++			return;
++		}
++		if (old_cl != null) {
++			// As in C#: the parts that give an access modifier agree, and abstract or
++			// sealed on one part applies to the whole class.
++			if (explicit_access) {
++				if (!(old_cl in partials_with_access)) {
++					old_cl.access = cl.access;
++					partials_with_access.add (old_cl);
++				} else if (cl.access != old_cl.access) {
++					Report.error (cl.source_reference, "partial declarations of `%s' have conflicting accessiblity modifiers", cl.name);
++					cl.error = true;
++				}
+ 			}
+-			if (cl.access != old_cl.access) {
+-				Report.error (cl.source_reference, "partial declarations of `%s' have conflicting accessiblity modifiers", cl.name);
+-				cl.error = true;
++			if (cl.is_abstract) {
++				old_cl.is_abstract = true;
+ 			}
+-			if (cl.is_abstract != old_cl.is_abstract) {
+-				Report.error (cl.source_reference, "partial declarations of `%s' have conflicting abstract modifiers", cl.name);
+-				cl.error = true;
++			if (cl.is_sealed) {
++				old_cl.is_sealed = true;
+ 			}
+-			if (cl.is_sealed != old_cl.is_sealed) {
+-				Report.error (cl.source_reference, "partial declarations of `%s' have conflicting sealed modifiers", cl.name);
+-				cl.error = true;
++			// each part may repeat the type parameters, which have to match
++			if (type_param_list.size > 0) {
++				var old_type_params = old_cl.get_type_parameters ();
++				bool same = old_type_params.size == type_param_list.size;
++				for (int i = 0; same && i < type_param_list.size; i++) {
++					same = old_type_params[i].name == type_param_list[i].name;
++				}
++				if (!same) {
++					Report.error (cl.source_reference, "partial declarations of `%s' have different type parameters", cl.name);
++					cl.error = true;
++				}
++				type_param_list.clear ();
+ 			}
+ 			if (cl.error) {
+ 				Report.notice (old_cl.source_reference, "previous declaration of `%s' was here", old_cl.name);
+@@ -3082,6 +3111,8 @@
+ 			}
+ 
+ 			cl = old_cl;
++		} else if (cl.is_partial && explicit_access) {
++			partials_with_access.add (cl);
+ 		}
+ 
+ 		set_attributes (cl, attrs);
+@@ -3089,22 +3120,30 @@
+ 			cl.add_type_parameter (type_param);
+ 		}
+ 		foreach (DataType base_type in base_types) {
++			// each part may repeat the base types
++			if (old_cl != null && has_base_type (old_cl, base_type)) {
++				continue;
++			}
+ 			cl.add_base_type (base_type);
+ 		}
+ 
+ 		parse_declarations (cl);
+ 
+-		if (old_cl != null && old_cl.is_partial) {
++		if (old_cl != null) {
+ 			return;
+ 		}
+ 
+ 		// ensure there is always a default construction method
+ 		if (scanner.source_file.file_type == SourceFileType.SOURCE
+ 		    && cl.default_construction_method == null) {
+-			var m = new CreationMethod (cl.name, null, cl.source_reference);
+-			m.access = (cl.is_abstract ? SymbolAccessibility.PROTECTED : SymbolAccessibility.PUBLIC);
+-			m.body = new Block (cl.source_reference);
+-			cl.add_method (m);
++			if (cl.is_partial) {
++				// another part may declare it: decided once every file is parsed
++				if (partial_reparse) {
++					partial_classes.add (cl);
++				}
++			} else {
++				add_default_construction_method (cl);
++			}
+ 		}
+ 
+ 		if (partial_reparse) {
+@@ -3855,6 +3894,28 @@
+ 			}
+ 			result = next;
+ 		}
++	}
++
++	static bool is_access_modifier (TokenType type) {
++		return type == TokenType.PRIVATE || type == TokenType.PROTECTED || type == TokenType.INTERNAL || type == TokenType.PUBLIC;
++	}
++
++	// Whether a part of a partial class already named this base type.
++	static bool has_base_type (Class cl, DataType base_type) {
++		var name = base_type.to_string ();
++		foreach (var existing in cl.get_base_types ()) {
++			if (existing.to_string () == name) {
++				return true;
++			}
++		}
++		return false;
++	}
++
++	void add_default_construction_method (Class cl) {
++		var m = new CreationMethod (cl.name, null, cl.source_reference);
++		m.access = (cl.is_abstract ? SymbolAccessibility.PROTECTED : SymbolAccessibility.PUBLIC);
++		m.body = new Block (cl.source_reference);
++		cl.add_method (m);
+ 	}
+ 
+ 	SymbolAccessibility parse_access_modifier (SymbolAccessibility default_access = SymbolAccessibility.PRIVATE) {
