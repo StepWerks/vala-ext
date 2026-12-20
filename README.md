@@ -1,6 +1,6 @@
 # vala-ext
 
-vala-ext is WTK's dialect of Vala: Vala with argument labels, partial classes and extension
+vala-ext is a dialect of Vala: Vala with argument labels, partial classes and extension
 methods. A plain Vala program compiles with it unchanged. Its
 `valac` is Vala's, with the patches in `src/`, one per feature, made against Vala 0.56.19. Apply them
 in order: each builds on the ones before it.
