@@ -131,7 +131,13 @@ valac --version
 ```
 
 It should print the Vala version followed by `(vala-ext)`, such as `Vala 0.56.19 (vala-ext)`. If
-it has no `(vala-ext)`, the shell is finding another `valac` first: check `which valac`.
+it has no `(vala-ext)`, or `valac` is not found, the shell is finding another `valac` first,
+such as the one from Ubuntu's `valac` package in `/usr/bin`. Check with `type -a valac`, then
+put `/usr/local/bin` first on your PATH (for example in `~/.bashrc`) and open a new terminal:
+
+```sh
+export PATH=/usr/local/bin:$PATH
+```
 
 ## Tests
 

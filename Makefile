@@ -18,7 +18,8 @@ build/build.ninja:
 	$(MUON) setup -Dvala_version=$(VALA_VERSION) build
 
 install: all
-	$(SUDO) $(MUON) -C build install
+	$(SUDO) $(MAKE) -C build/vala/src install
+	@command -v valac >/dev/null || echo "valac was installed in the prefix's bin, which is not on PATH"
 
 test: all
 	$(MUON) -C build test
