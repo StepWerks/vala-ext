@@ -30,6 +30,11 @@ test('gir-directories', find_program('sh'),
          '--library', 'sample', '-d', meson.current_build_dir(), files('Sample-1.0.gir')],
 )
 
+# The finders of a record, which only an editor has declared: see 05-editor-finders.patch.
+finders = built_valac + ['--ccode', '-d', meson.current_build_dir() / 'finders', files('finders.vala')]
+test('finders-editor', find_program('sh'), args: ['-c', 'VALA_EXT_EDITOR=1 "$@"', 'sh'] + finders)
+test('finders-compiler', find_program('sh'), args: ['-c', '"$@"', 'sh'] + finders, should_fail: true)
+
 # Each must fail to compile, for the reason on its first line.
 errors = [
   'label-default-not-last', 'label-unknown',

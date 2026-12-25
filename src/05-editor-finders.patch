@@ -1,0 +1,172 @@
+diff -ru a/vala/valaparser.vala b/vala/valaparser.vala
+--- a/vala/valaparser.vala	2026-12-25 00:00:51
++++ b/vala/valaparser.vala	2026-12-25 00:02:01
+@@ -49,6 +49,8 @@
+ 	ArrayList<Class> partial_classes = new ArrayList<Class> ();
+ 	// partial classes with a part that gives an access modifier
+ 	ArrayList<Class> partials_with_access = new ArrayList<Class> ();
++	// every class of the sources, for an editor only: see add_record_finders ()
++	ArrayList<Class>? editor_classes;
+ 
+ 	struct TokenInfo {
+ 		public TokenType type;
+@@ -90,6 +92,7 @@
+ 	 */
+ 	public void parse (CodeContext context) {
+ 		this.context = context;
++		editor_classes = Environment.get_variable ("VALA_EXT_EDITOR") == "1" ? new ArrayList<Class> () : null;
+ 		context.accept (this);
+ 		// a partial class gets a default construction method when none of its parts declares one
+ 		foreach (var cl in partial_classes) {
+@@ -99,9 +102,139 @@
+ 		}
+ 		partial_classes.clear ();
+ 		partials_with_access.clear ();
++		if (editor_classes != null) {
++			foreach (var cl in editor_classes) {
++				add_record_finders (cl);
++			}
++			editor_classes = null;
++		}
+ 		this.context = null;
++	}
++
++	/*
++	 * WTK's `wtk valac' writes the finders of a ServerKit.Record subclass (find, find_all...)
++	 * into a copy of its source before valac runs, from its [Key], [SortKey] and [Indexed]
++	 * properties. An editor's language server reads the source itself, so with
++	 * VALA_EXT_EDITOR=1 the parser declares them, without bodies. They have to stay the same
++	 * as those that WTK's Toolchain/serverkit.vala writes.
++	 */
++	void add_record_finders (Class cl) {
++		if (!is_record (cl)) {
++			return;
++		}
++		Property? key = null;
++		Property? sort_key = null;
++		var indexed = new ArrayList<Property> ();
++		foreach (var prop in cl.get_properties ()) {
++			if (key == null && prop.get_attribute ("Key") != null) {
++				key = prop;
++			}
++			if (sort_key == null && prop.get_attribute ("SortKey") != null) {
++				sort_key = prop;
++			}
++			if (prop.get_attribute ("Indexed") != null) {
++				indexed.add (prop);
++			}
++		}
++
++		if (key != null) {
++			unowned SourceReference src = key.source_reference;
++			var text = finder_type ("string", src);
++			foreach (var name in new string[] { "find", "take" }) {
++				if (sort_key == null) {
++					add_finder (cl, name, false, src, { "key" }, { text });
++				} else {
++					add_finder (cl, name + "_sort_key", false, src, { "key", "sort_key" }, { text, text });
++				}
++			}
++			if (sort_key != null) {
++				add_list_finder (cl, "find_all", src, { "key" }, { text });
++				add_list_finder (cl, "find_all_prefix", src, { "key", "prefix" }, { text, text });
++			}
++		}
++
++		if (indexed.size > 0) {
++			unowned SourceReference src = indexed[0].source_reference;
++			var text = finder_type ("string", src);
++			var value = finder_type ("Value", src, "GLib");
++			var bound = finder_type ("Value", src, "GLib");
++			bound.nullable = true;
++			add_list_finder (cl, "find_all_where_equals", src, { "attribute", "value" }, { text, value });
++			add_list_finder (cl, "find_all_where_starts_with", src, { "attribute", "prefix" }, { text, text });
++			add_list_finder (cl, "find_all_where_from_to", src, { "attribute", "low", "high" }, { text, bound, bound });
++			foreach (var prop in indexed) {
++				var type = prop.property_type.copy ();
++				type.nullable = false;
++				type.value_owned = false;
++				add_list_finder (cl, "find_all_by_" + prop.name, prop.source_reference, { "value" }, { type });
++			}
++		}
++	}
++
++	// Whether a class's superclasses, as far as the sources have them, end in one named Record.
++	bool is_record (Class cl) {
++		unowned Class? at = cl;
++		for (int depth = 0; at != null && depth < 32; depth++) {
++			unowned Class? above = null;
++			foreach (var base_type in at.get_base_types ()) {
++				unowned UnresolvedType? type = base_type as UnresolvedType;
++				if (type == null) {
++					continue;
++				}
++				if (type.unresolved_symbol.name == "Record") {
++					return true;
++				}
++				foreach (var other in editor_classes) {
++					if (other != at && other.name == type.unresolved_symbol.name) {
++						above = other;
++					}
++				}
++			}
++			at = above;
++		}
++		return false;
++	}
++
++	static DataType finder_type (string name, SourceReference src, string? namespace_name = null) {
++		var outer = namespace_name != null ? new UnresolvedSymbol (null, namespace_name, src) : null;
++		return new UnresolvedType.from_symbol (new UnresolvedSymbol (outer, name, src), src);
++	}
++
++	// A finder of many records, and the same with its last label, descending:.
++	void add_list_finder (Class cl, string name, SourceReference src, string[] names, DataType[] types) {
++		add_finder (cl, name, true, src, names, types);
++		string[] all_names = names;
++		all_names += "descending";
++		DataType[] all_types = types;
++		all_types += finder_type ("bool", src);
++		add_finder (cl, name + "_descending", true, src, all_names, all_types);
+ 	}
+ 
++	void add_finder (Class cl, string name, bool many, SourceReference src, string[] names, DataType[] types) {
++		if (cl.scope.lookup (name) != null) {
++			return;
++		}
++		var record = finder_type (cl.name, src);
++		record.value_owned = true;
++		DataType result = record;
++		if (many) {
++			result = finder_type ("GenericArray", src, "GLib");
++			result.value_owned = true;
++			result.add_type_argument (record);
++		} else {
++			record.nullable = true;
++		}
++		var method = new Method (name, result, src);
++		method.access = SymbolAccessibility.PUBLIC;
++		method.binding = MemberBinding.STATIC;
++		method.is_extern = true;
++		method.hides = true;
++		for (int i = 0; i < names.length; i++) {
++			method.add_parameter (new Parameter (names[i], types[i].copy (), src));
++		}
++		cl.add_method (method);
++	}
++
+ 	public override void visit_source_file (SourceFile source_file) {
+ 		if ((context != null && context.run_output) || source_file.filename.has_suffix (".vala") || source_file.filename.has_suffix (".vapi")) {
+ 			parse_file (source_file);
+@@ -3217,6 +3350,11 @@
+ 			return;
+ 		}
+ 
++		// not the first read of a partial class: its parts are put together in the second
++		if (editor_classes != null && scanner.source_file.file_type == SourceFileType.SOURCE && (partial_reparse || !cl.is_partial)) {
++			editor_classes.add (cl);
++		}
++
+ 		// ensure there is always a default construction method
+ 		if (scanner.source_file.file_type == SourceFileType.SOURCE
+ 		    && cl.default_construction_method == null) {

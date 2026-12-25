@@ -80,6 +80,7 @@ without it.
 | `02-partial-classes.patch` | Partial classes that behave as in C# |
 | `03-extension-methods.patch` | Extension methods as in C#, and `extension Type { }` blocks, kept in the bindings that `--vapi` writes |
 | `04-gir-directories.patch` | More than one system directory for GIR files, as on Debian and Ubuntu, where GLib's are in `/usr/lib/<architecture>/gir-1.0` |
+| `05-editor-finders.patch` | With `VALA_EXT_EDITOR=1`, which `tools/vala-language-server` sets, the finders (`find`, `find_all`...) that WTK's `wtk valac` writes for a `ServerKit.Record` subclass are declared, so that editors know them. Compiling is unchanged |
 
 ## Building
 

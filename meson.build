@@ -12,6 +12,7 @@ patches = files(
   'src/02-partial-classes.patch',
   'src/03-extension-methods.patch',
   'src/04-gir-directories.patch',
+  'src/05-editor-finders.patch',
 )
 
 fs = import('fs')
