@@ -4,6 +4,7 @@
 
 using Text;
 using Shapes;
+using Closures;
 
 void check (string actual, string expected, int line = Log.LINE) {
     if (actual != expected)
@@ -152,6 +153,60 @@ namespace Shapes {
     }
 }
 
+public delegate string Later ();
+
+public struct Point {
+    public int x;
+    public int y;
+}
+
+// Lambda expressions in a block capture the receiver, written or implied.
+namespace Closures {
+    extension string {
+        public Later later () {
+            return () => this + "!";
+        }
+
+        public Later implied () {
+            return () => up ();
+        }
+
+        public Later nested (suffix: string = "?") {
+            return () => {
+                Later inner = () => up () + this + suffix;
+                return inner ();
+            };
+        }
+    }
+
+    extension int {
+        public Later doubled () {
+            return () => (this * 2).to_string ();
+        }
+    }
+
+    extension Point {
+        public Later sum () {
+            return () => (x + this.y).to_string ();
+        }
+    }
+
+    extension Rectangle {
+        public Later wider (by: double) {
+            return () => {
+                width += by;
+                return describe ();
+            };
+        }
+    }
+
+    extension GenericArray<T> {
+        public Later count () {
+            return () => length.to_string ();
+        }
+    }
+}
+
 void test_csharp_style () {
     check ("the quick  brown fox".word_count ().to_string (), "4");
     check ("ab".pad (), "ab....");
@@ -209,10 +264,42 @@ void test_most_specific () {
     check (shape.kind (), "shape");
 }
 
+// Each closure is called after the method, and what it captured, are gone.
+void test_closures () {
+    var later = (new StringBuilder ("hi")).str.later ();
+    check (later (), "hi!");
+    check (later (), "hi!");
+    later = "ab".implied ();
+    check (later (), "AB");
+    later = "ab".nested ();
+    check (later (), "ABab?");
+    later = "ab".nested (suffix: ".");
+    check (later (), "ABab.");
+    later = 21.doubled ();
+    check (later (), "42");
+    Point point = { 3, 4 };
+    later = point.sum ();
+    check (later (), "7");
+
+    var box = new Rectangle (2, 3);
+    later = box.wider (by: 1);
+    check (box.ref_count.to_string (), "2");
+    check (later (), "3 x 3");
+    check (box.width.to_string (), "3");
+    later = null;
+    check (box.ref_count.to_string (), "1");
+
+    var words = new GenericArray<string> ();
+    words.add ("one");
+    later = words.count ();
+    check (later (), "1");
+}
+
 void main () {
     test_csharp_style ();
     test_most_specific ();
     test_blocks ();
     test_classes ();
     test_generics ();
+    test_closures ();
 }
